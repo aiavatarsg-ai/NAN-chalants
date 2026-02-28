@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { supabase } from '../supabaseClient'
 import './login.css'
 
 export default function LoginLanding() {
@@ -28,32 +29,31 @@ export default function LoginLanding() {
     }
   }, [isDarkMode])
 
-  const onLogin = (e) => {
+  const onLogin = async (e) => {
     e.preventDefault()
     setError('')
+    
     if (!role) {
       setError('Please choose a role to proceed')
       return
     }
-    const isDoctor =
-      role === 'doctor' &&
-      email.trim().toLowerCase() === 'doctor@hospital.com' &&
-      password === 'Doctor123'
 
-    const isTrainee =
-      role === 'trainee' &&
-      email.trim().toLowerCase() === 'trainee@hospital.com' &&
-      password === 'Trainee123'
+    try {
+      const { data, error: authError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password: password
+      })
 
-    if (isDoctor) {
-      navigate('/doctor')
-      return
+      if (authError) throw authError;
+
+      if (role === 'doctor') {
+        navigate('/doctor')
+      } else if (role === 'trainee') {
+        navigate('/trainee')
+      }
+    } catch (err) {
+      setError(err.message || 'Invalid credentials')
     }
-    if (isTrainee) {
-      navigate('/trainee')
-      return
-    }
-    setError('Invalid credentials for selected role')
   }
 
   return (

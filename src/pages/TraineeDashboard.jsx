@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { supabase } from '../supabaseClient'
 import './trainee.css'
 
 export default function TraineeDashboard() {
@@ -28,51 +29,118 @@ export default function TraineeDashboard() {
     }, 3000)
   }
 
-  const visits = [
-    { id: 'sunita', idx: 1, name: 'Sunita Devi', age: 52, sex: 'Female', address: 'House 14, Ward 3, Mahuagao', condition: 'Hypertension – Follow-up', lastBP: '148/96 mmHg', time: '9:00 AM', status: 'Pending' },
-    { id: 'ram', idx: 2, name: 'Ram Prasad Yadav', age: 61, sex: 'Male', address: 'Near Shiv Mandir, Bhalapur', condition: 'Type 2 Diabetes – Blood Sugar Monitoring', lastBP: '132/84 mmHg', time: '10:30 AM', status: 'Done' },
-    { id: 'kavita', idx: 3, name: 'Kavita Kumari', age: 24, sex: 'Female', address: 'Tola No. 2, Semra', condition: 'Prenatal Care – 6 Months', lastBP: '118/74 mmHg', time: '12:00 PM', status: 'In Progress' },
-    { id: 'shyam', idx: 4, name: 'Shyam Lal Gupta', age: 45, sex: 'Male', address: 'Main Road, Dharmakot', condition: 'TB – DOTS Adherence Check', lastBP: '—', time: '2:00 PM', status: 'Pending' },
-  ]
-  const [vitals, setVitals] = useState({
-    sunita: { sys: '', dia: '', hr: '', spo2: '', temp: '' },
-    ram: { sys: '', dia: '', hr: '', spo2: '', temp: '' },
-    kavita: { sys: '', dia: '', hr: '', spo2: '', temp: '' },
-    shyam: { sys: '', dia: '', hr: '', spo2: '', temp: '' },
-  })
-  const totalVisits = visits.length
-  const completedVisits = visits.filter((v) => v.status === 'Done').length
-  const remainingVisits = totalVisits - completedVisits
-
+  const [visits, setVisits] = useState([])
+  const [vitals, setVitals] = useState({})
   const [recordedVisits, setRecordedVisits] = useState([])
+  const [centers, setCenters] = useState({
+    'Village Center (L1)': [
+      { id: 'm1', name: 'Paracetamol 500mg', category: 'Analgesic', stock: 240, unit: 'tablets', adequate: true },
+      { id: 'm2', name: 'Amoxicillin 250mg', category: 'Antibiotic', stock: 45, unit: 'capsules', adequate: true },
+      { id: 'm3', name: 'Ibuprofen 400mg', category: 'NSAID', stock: 5, unit: 'tablets', adequate: false },
+      { id: 'm4', name: 'ORS Packets', category: 'Supplement', stock: 50, unit: 'sachets', adequate: true },
+      { id: 'm5', name: 'Cetirizine 10mg', category: 'Antihistamine', stock: 0, unit: 'tablets', adequate: false },
+    ],
+    'Cluster Center (L2)': [
+      { id: 'm6', name: 'Ceftriaxone Inj 1g', category: 'Antibiotic', stock: 12, unit: 'vials', adequate: true },
+      { id: 'm7', name: 'Insulin Glargine', category: 'Antidiabetic', stock: 2, unit: 'pens', adequate: false },
+      { id: 'm8', name: 'Metformin 500mg', category: 'Antidiabetic', stock: 300, unit: 'tablets', adequate: true },
+      { id: 'm9', name: 'Amlodipine 5mg', category: 'Antihypertensive', stock: 0, unit: 'tablets', adequate: false },
+      { id: 'm10', name: 'Salbutamol Inhaler', category: 'Respiratory', stock: 8, unit: 'inhalers', adequate: true },
+    ]
+  })
 
-  const onSubmitVitals = (id, name) => {
-    addToast(`Vitals submitted for ${name}`, 'success')
-    setDropdownVisit(null)
-    const visit = visits.find((v) => v.id === id)
-    setRecordedVisits((prev) => [...prev, { ...visit, vitals: vitals[id] }])
+  // On mount or user auth change, fetch trainee tickets
+  useEffect(() => {
+    const fetchTraineeVisits = async () => {
+      try {
+        const res = await fetch('https://proprivilege-praedial-wesley.ngrok-free.dev/api/doctor/tickets/trainee', {
+          headers: {
+            'ngrok-skip-browser-warning': 'true'
+          }
+        });
+        
+        if (!res.ok) throw new Error('Failed to fetch from external API');
+        
+        const data = await res.json();
+
+        const formattedVisits = data.map((t, index) => ({
+          id: t.ticketId,
+          idx: index + 1, // Changed from t.ticketId to array index
+          name: 'Patient ' + t.patientId.slice(0, 4), // Name isn't in API response
+          age: 40,
+          sex: 'Unknown',
+          address: 'N/A',
+          condition: t.symptomsSummary || 'Pending investigation',
+          lastBP: '—',
+          time: t.createdAt ? new Date(t.createdAt).toLocaleTimeString() : 'Unknown',
+          status: t.vitalsData ? 'Done' : 'Pending',
+          vitals: t.vitalsData || { sys: '', dia: '', hr: '', spo2: '', temp: '' },
+          rawTicket: t
+        }));
+
+        setVisits(formattedVisits);
+        
+        const initialVitals = {};
+        formattedVisits.forEach(v => {
+          initialVitals[v.id] = v.rawTicket.vitalsData || { sys: '', dia: '', hr: '', spo2: '', temp: '' };
+        });
+        setVitals(initialVitals);
+
+        setRecordedVisits(formattedVisits.filter(v => v.status === 'Done'));
+      } catch (err) {
+        console.error('Error fetching trainee visits:', err);
+      }
+    };
+
+    // Subscribing to tickets table for realtime updates
+    const ticketsSubscription = supabase
+      .channel('public:tickets')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, payload => {
+        fetchTraineeVisits();
+      })
+      .subscribe();
+
+    fetchTraineeVisits();
+
+    return () => {
+      supabase.removeChannel(ticketsSubscription);
+    };
+  }, [])
+
+  const totalVisits = visits.length
+  const completedVisits = recordedVisits.length
+  const remainingVisits = Math.max(0, totalVisits - completedVisits)
+
+  const onSubmitVitals = async (id, name) => {
+    try {
+      const { error } = await supabase
+        .from('tickets')
+        .update({ vitalsData: vitals[id] })
+        .eq('ticketId', id);
+
+      if (error) throw error;
+
+      addToast(`Vitals submitted for ${name} to Supabase!`, 'success')
+      setDropdownVisit(null)
+      const visit = visits.find((v) => v.id === id)
+      
+      // Move to recorded
+      setRecordedVisits((prev) => [...prev, { ...visit, vitals: vitals[id] }])
+      
+      // Update the main visit list status
+      setVisits(prev => prev.map(v => v.id === id ? { ...v, status: 'Done' } : v))
+    } catch (err) {
+      console.error(err);
+      addToast(`Failed to submit vitals: ${err.message}`, 'error')
+    }
   }
 
   const activeVisits = visits.filter(v => !recordedVisits.find(r => r.id === v.id))
 
-  const centers = {
-    'Village Center (L1)': [
-      { id: 'ibuprofen', name: 'Ibuprofen 400mg', category: 'Pain Relief', stock: 3, unit: 'Tablets', adequate: false },
-      { id: 'azithromycin', name: 'Azithromycin 500mg', category: 'Antibiotic', stock: 67, unit: 'Tablets', adequate: true },
-      { id: 'cetirizine', name: 'Cetirizine 10mg', category: 'Allergy', stock: 5, unit: 'Tablets', adequate: false },
-      { id: 'amoxicillin', name: 'Amoxicillin 250mg', category: 'Antibiotic', stock: 8, unit: 'Capsules', adequate: false },
-      { id: 'paracetamol', name: 'Paracetamol 500mg', category: 'Analgesic', stock: 240, unit: 'Tablets', adequate: true },
-    ],
-    'Cluster Center (L2)': [
-      { id: 'atorvastatin', name: 'Atorvastatin 10mg', category: 'Cholesterol', stock: 22, unit: 'Tablets', adequate: true },
-      { id: 'omeprazole', name: 'Omeprazole 20mg', category: 'Antacid', stock: 12, unit: 'Capsules', adequate: false },
-      { id: 'metformin', name: 'Metformin 500mg', category: 'Anti-diabetic', stock: 0, unit: 'Tablets', adequate: false },
-    ],
-  }
   const inventoryCenters = Object.keys(centers)
-  const [centerTab, setCenterTab] = useState(inventoryCenters[0])
+  const [centerTab, setCenterTab] = useState(inventoryCenters[0] || 'Village Center (L1)')
   const [search, setSearch] = useState('')
-  const filteredMeds = centers[centerTab].filter(
+  const filteredMeds = (centers[centerTab] || []).filter(
     (m) =>
       m.name.toLowerCase().includes(search.toLowerCase()) ||
       m.category.toLowerCase().includes(search.toLowerCase())

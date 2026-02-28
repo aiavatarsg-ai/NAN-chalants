@@ -1,5 +1,6 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { supabase } from '../supabaseClient'
 import './doctor.css'
 
 export default function DoctorDashboard() {
@@ -57,178 +58,161 @@ export default function DoctorDashboard() {
   ]
   // currentEmergency variable removed to allow mapping all emergencies
 
-  // Mock Patient Data
-  const [patients, setPatients] = useState([
-    {
-      id: 'p1',
-      name: 'Rajesh Kumar',
-      age: 45,
-      gender: 'Male',
-      village: 'Dharampur',
-      phone: '+91 98765 43210',
-      severity: 'High',
-      timeAgo: '24m ago',
-      previousVisits: 3,
-      symptoms: ['Chest pain', 'Shortness of breath', 'Dizziness', 'Sweating'],
-      aiSummary: 'Patient reports severe chest pain radiating to left arm, shortness of breath, and dizziness. Symptoms started 45 minutes ago. Patient has history of hypertension.',
-    },
-    {
-      id: 'p2',
-      name: 'Sunita Devi',
-      age: 62,
-      gender: 'Female',
-      village: 'Gopalpur',
-      phone: '+91 87654 32109',
-      severity: 'Medium',
-      timeAgo: '40m ago',
-      previousVisits: 1,
-      symptoms: ['Dry cough', 'Fever', 'Fatigue'],
-      aiSummary: 'Patient experiencing continuous dry cough for 3 days accompanied by low-grade fever and body ache. No history of asthma.',
-    },
-    {
-      id: 'p3',
-      name: 'Amit Sharma',
-      age: 28,
-      gender: 'Male',
-      village: 'Rampur',
-      phone: '+91 76543 21098',
-      severity: 'Low',
-      timeAgo: '57m ago',
-      previousVisits: 0,
-      symptoms: ['Runny nose', 'Sneezing', 'Itchy eyes'],
-      aiSummary: 'Patient presenting with allergic rhinitis symptoms following dust exposure. Vitals are completely normal.',
-    },
-    {
-      id: 'p4',
-      name: 'Kavita Patel',
-      age: 38,
-      gender: 'Female',
-      village: 'Dharampur',
-      phone: '+91 65432 10987',
-      severity: 'Medium',
-      timeAgo: '1h 19m ago',
-      previousVisits: 5,
-      symptoms: ['Abdominal pain', 'Nausea'],
-      aiSummary: 'Patient reporting sharp, localized pain in lower right quadrant since yesterday. Accompanied by mild nausea.',
-    },
-    {
-      id: 'p5',
-      name: 'Ramesh Singh',
-      age: 55,
-      gender: 'Male',
-      village: 'Semra',
-      phone: '+91 98712 34567',
-      severity: 'Low',
-      timeAgo: '2h 10m ago',
-      previousVisits: 2,
-      symptoms: ['Joint pain', 'Stiffness'],
-      aiSummary: 'Patient reports chronic pain and morning stiffness in both knees. History of osteoarthritis.',
-    },
-    {
-      id: 'p6',
-      name: 'Pooja Verma',
-      age: 12,
-      gender: 'Female',
-      village: 'Rampur',
-      phone: '+91 87612 34567',
-      severity: 'High',
-      timeAgo: '2h 45m ago',
-      previousVisits: 0,
-      symptoms: ['High fever', 'Rash', 'Vomiting'],
-      aiSummary: 'Pediatric patient presenting with 103F fever, generalized maculopapular rash, and 2 episodes of vomiting. Suspected viral infection or dengue.',
-    }
+  // State from API
+  const [patients, setPatients] = useState([])
+  const [traineeReports, setTraineeReports] = useState([])
+  const [availableMedicines, setAvailableMedicines] = useState([
+    { id: 'm1', name: 'Paracetamol 500mg', desc: 'Fever and pain relief', stock: 240, type: 'ok', unit: 'L1 unit' },
+    { id: 'm2', name: 'Amoxicillin 250mg', desc: 'Antibiotic for infections', stock: 45, type: 'ok', unit: 'L1 unit' },
+    { id: 'm3', name: 'Ibuprofen 400mg', desc: 'NSAID for swelling', stock: 5, type: 'low', unit: 'L1 unit' },
+    { id: 'm4', name: 'Ceftriaxone Inj 1g', desc: 'IV Antibiotic', stock: 12, type: 'ok', unit: 'L2 unit' },
+    { id: 'm5', name: 'ORS Packets', desc: 'Rehydration salts', stock: 50, type: 'ok', unit: 'L1 unit' }
   ])
+  const [selectedId, setSelectedId] = useState(null)
+  const [selectedReportId, setSelectedReportId] = useState(null)
 
-  const [selectedId, setSelectedId] = useState(patients[0]?.id)
+  useEffect(() => {
+    const fetchPatients = async () => {
+      try {
+        const { data: ticketsData, error: ticketsError } = await supabase
+          .from('tickets')
+          .select('*')
+          .is('assignedTraineeId', null)
+          .ilike('ticketStatus', 'open'); // case-insensitive match for "Open" or "open"
+
+        if (ticketsError) throw ticketsError;
+        
+        // Fetch patient details from Supabase using the patientIds from the tickets
+        const patientIds = [...new Set(ticketsData.map(t => t.patientId))].filter(Boolean);
+        let patientsData = [];
+        
+        if (patientIds.length > 0) {
+          const { data: pData, error: pError } = await supabase
+            .from('patients')
+            .select('*')
+            .in('patientId', patientIds); 
+            
+          if (!pError && pData) {
+            patientsData = pData;
+          }
+        }
+        
+        // Map the patient info by ID for quick lookup
+        const patientMap = {};
+        patientsData.forEach(p => {
+          const id = p.patientId || p.id;
+          patientMap[id] = p;
+        });
+        
+        const formatted = ticketsData.map(t => {
+          const pInfo = patientMap[t.patientId] || {};
+          return {
+            id: t.ticketId,
+            name: pInfo.name || 'Patient ' + t.patientId.slice(0, 4),
+            age: pInfo.age || 45,
+            gender: pInfo.gender || 'Not Specified',
+            village: pInfo.address || 'N/A',
+            phone: pInfo.phone || 'N/A',
+            severity: t.severityScore > 7 ? 'High' : t.severityScore > 4 ? 'Medium' : 'Low',
+            timeAgo: t.createdAt ? new Date(t.createdAt).toLocaleTimeString() : 'Unknown',
+            previousVisits: pInfo.previousVisits || 0,
+            symptoms: t.symptomsSummary ? [t.symptomsSummary] : ['No symptoms stated'],
+            aiSummary: t.symptomsSummary || 'No AI summary available.',
+            rawTicket: t
+          };
+        });
+
+        setPatients(formatted);
+        if (formatted.length > 0) setSelectedId(formatted[0].id);
+      } catch (err) {
+        console.error('Error fetching patients from Supabase:', err);
+      }
+    };
+
+    const fetchTrainees = async () => {
+      try {
+        const { data: ticketsData, error: ticketsError } = await supabase
+          .from('tickets')
+          .select('*')
+          .not('assignedTraineeId', 'is', null);
+
+        if (ticketsError) throw ticketsError;
+        
+        // Fetch patient details from Supabase using the patientIds from the tickets
+        const patientIds = [...new Set(ticketsData.map(t => t.patientId))].filter(Boolean);
+        let patientsData = [];
+        
+        if (patientIds.length > 0) {
+          const { data: pData, error: pError } = await supabase
+            .from('patients')
+            .select('*')
+            .in('patientId', patientIds); 
+            
+          if (!pError && pData) {
+            patientsData = pData;
+          }
+        }
+        
+        // Map the patient info by ID for quick lookup
+        const patientMap = {};
+        patientsData.forEach(p => {
+          const id = p.patientId || p.id;
+          patientMap[id] = p;
+        });
+
+        const formatted = ticketsData.map(t => {
+           const pInfo = patientMap[t.patientId] || {};
+           return {
+             id: t.ticketId,
+             name: pInfo.name || 'Patient ' + t.patientId.slice(0, 4),
+             age: pInfo.age || 45,
+             gender: pInfo.gender || 'Not Specified',
+             village: pInfo.address || 'N/A',
+             phone: pInfo.phone || 'N/A',
+             timeAgo: t.createdAt ? new Date(t.createdAt).toLocaleTimeString() : 'Unknown',
+             previousVisits: pInfo.previousVisits || 0,
+             trainee: 'Trainee ' + (t.assignedTraineeId?.slice(0,4) || 'Unknown'),
+             vitals: t.vitalsData ? {
+                sys: t.vitalsData.sys || '',
+                dia: t.vitalsData.dia || '',
+                hr: t.vitalsData.hr || '',
+                spo2: t.vitalsData.spo2 || '',
+                temp: t.vitalsData.temp || ''
+             } : null,
+             physicalNotes: 'Status: ' + t.ticketStatus,
+             symptomsSummary: t.symptomsSummary || '',
+             isUrgent: t.severityScore > 7
+           };
+        });
+
+        setTraineeReports(formatted);
+        if (formatted.length > 0) setSelectedReportId(formatted[0].id);
+      } catch (err) {
+        console.error('Error fetching reports from Supabase:', err);
+      }
+    };
+
+
+    const ticketsSub = supabase
+      .channel('doctor-tickets')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, payload => {
+        fetchPatients();
+        fetchTrainees();
+      })
+      .subscribe();
+
+    fetchPatients();
+    fetchTrainees();
+
+    return () => {
+      supabase.removeChannel(ticketsSub);
+    }
+  }, [])
+
   const patient = patients.find(p => p.id === selectedId) || null
-
-  // Mock Trainee Reports Data
-  const [traineeReports, setTraineeReports] = useState([
-    {
-      id: 'tr1',
-      name: 'Rajesh Kumar',
-      age: 45,
-      gender: 'Male',
-      village: 'Dharampur',
-      phone: '+91 98765 43210',
-      timeAgo: '38m ago',
-      previousVisits: 3,
-      trainee: 'Dr. Ankit Jain',
-      vitals: { bp: '140/90', hr: '85', spo2: '98%', temp: '98.6°F' },
-      physicalNotes: 'Patient appears well, no signs of distress. BP slightly elevated.',
-      symptomsSummary: 'Home visit follow-up. Patient previously reported chest discomfort.',
-      isUrgent: false
-    },
-    {
-      id: 'tr2',
-      name: 'Sunita Devi',
-      age: 62,
-      gender: 'Female',
-      village: 'Gopalpur',
-      phone: '+91 87654 32109',
-      timeAgo: '53m ago',
-      previousVisits: 1,
-      trainee: 'Dr. Priya Mehta',
-      vitals: { bp: '160/100', hr: '92', spo2: '95%', temp: '99.1°F' },
-      physicalNotes: 'Patient complains of mild breathlessness on exertion. Pedal edema present.',
-      symptomsSummary: 'Follow-up for uncontrolled hypertension. Medications need review.',
-      isUrgent: true
-    },
-    {
-      id: 'tr3',
-      name: 'Amit Sharma',
-      age: 28,
-      gender: 'Male',
-      village: 'Rampur',
-      phone: '+91 76543 21098',
-      timeAgo: '1h 8m ago',
-      previousVisits: 0,
-      trainee: 'Dr. Ramesh Gupta',
-      vitals: { bp: '120/80', hr: '72', spo2: '99%', temp: '98.2°F' },
-      physicalNotes: 'Routine health check. Vitals stable, patient is asymptomatic.',
-      symptomsSummary: 'First visit. No active complaints reported.',
-      isUrgent: false
-    },
-    {
-      id: 'tr4',
-      name: 'Kavita Patel',
-      age: 38,
-      gender: 'Female',
-      village: 'Dharampur',
-      phone: '+91 65432 10987',
-      timeAgo: '1h 45m ago',
-      previousVisits: 5,
-      trainee: 'Dr. Ankit Jain',
-      vitals: { bp: '110/70', hr: '78', spo2: '98%', temp: '98.4°F' },
-      physicalNotes: 'Patient appears anxious. Abdomen is soft, non-tender.',
-      symptomsSummary: 'Review of chronic gastritis. Symptoms have significantly improved.',
-      isUrgent: false
-    }
-  ])
-  const [selectedReportId, setSelectedReportId] = useState(traineeReports[0]?.id)
   const report = traineeReports.find(r => r.id === selectedReportId) || null
 
-  // Medicines available to prescribe (from Trainee Inventory L1 & L2)
-  const availableMedicines = [
-    { id: 'ibuprofen', name: 'Ibuprofen 400mg', desc: 'Pain Relief', stock: 3, type: 'low', unit: 'Tablets (L1)' },
-    { id: 'azithromycin', name: 'Azithromycin 500mg', desc: 'Antibiotic', stock: 67, type: 'ok', unit: 'Tablets (L1)' },
-    { id: 'cetirizine', name: 'Cetirizine 10mg', desc: 'Allergy', stock: 5, type: 'low', unit: 'Tablets (L1)' },
-    { id: 'amoxicillin', name: 'Amoxicillin 250mg', desc: 'Antibiotic', stock: 8, type: 'low', unit: 'Capsules (L1)' },
-    { id: 'paracetamol', name: 'Paracetamol 500mg', desc: 'Analgesic', stock: 240, type: 'ok', unit: 'Tablets (L1)' },
-    { id: 'atorvastatin', name: 'Atorvastatin 10mg', desc: 'Cholesterol', stock: 22, type: 'ok', unit: 'Tablets (L2)' },
-    { id: 'omeprazole', name: 'Omeprazole 20mg', desc: 'Antacid', stock: 12, type: 'low', unit: 'Capsules (L2)' },
-    { id: 'metformin', name: 'Metformin 500mg', desc: 'Anti-diabetic', stock: 0, type: 'low', unit: 'Tablets (L2)' },
-  ]
-
-  // Prescription Management
-  const [prescriptions, setPrescriptions] = useState({
-    p1: [availableMedicines.find(m => m.id === 'paracetamol'), availableMedicines.find(m => m.id === 'amoxicillin')],
-    p2: [availableMedicines.find(m => m.id === 'paracetamol'), availableMedicines.find(m => m.id === 'azithromycin')],
-    p3: [availableMedicines.find(m => m.id === 'cetirizine')],
-    p4: [availableMedicines.find(m => m.id === 'omeprazole')],
-    p5: [availableMedicines.find(m => m.id === 'ibuprofen')],
-    p6: [availableMedicines.find(m => m.id === 'paracetamol'), availableMedicines.find(m => m.id === 'azithromycin')],
-  })
+  const [prescriptions, setPrescriptions] = useState({})
   
   const [searchMed, setSearchMed] = useState('')
   const [showSearchDropdown, setShowSearchDropdown] = useState(false)
@@ -293,66 +277,106 @@ export default function DoctorDashboard() {
   const patientPrescriptions = prescriptions[selectedId] || []
   const hasLowStock = patientPrescriptions.some(m => m.type === 'low')
 
-  const handleApprove = () => {
+  const handleApprove = async () => {
     if (patientPrescriptions.length === 0) {
       addToast('Cannot approve without prescribing medicines.', 'error')
       return
     }
 
-    // Approve logic
-    addToast(`${patient.name}'s ticket approved and dispatched.`, 'success')
-    
-    // Clean prescription data so it doesn't persist
-    setPrescriptions(prev => {
-      const copy = { ...prev }
-      delete copy[selectedId]
-      return copy
-    })
-    setSearchMed('')
-    setShowSearchDropdown(false)
-    setSelectedCamp("") // Clear camp selection
+    try {
+      const { error } = await supabase
+        .from('tickets')
+        .update({ ticketStatus: 'approved' })
+        .eq('ticketId', selectedId);
+        
+      if (error) throw error;
 
-    // Remove patient from list
-    const newPatients = patients.filter(p => p.id !== selectedId)
-    setPatients(newPatients)
-    
-    // Select next patient if available
-    if (newPatients.length > 0) {
-      setSelectedId(newPatients[0].id)
-    } else {
-      setSelectedId(null)
+      // Create an order record
+      const { error: orderError } = await supabase
+        .from('orders')
+        .insert({
+          orderId: crypto.randomUUID(),
+          ticketId: selectedId,
+          paymentMethod: 'Cash',
+          totalBill: Math.floor(Math.random() * 500) + 50 // random bill between 50-550
+        });
+        
+      if (orderError) console.error("Failed to create order record:", orderError);
+
+      addToast(`${patient.name}'s ticket approved and dispatched.`, 'success')
+      
+      setPrescriptions(prev => {
+        const copy = { ...prev }
+        delete copy[selectedId]
+        return copy
+      })
+      setSearchMed('')
+      setShowSearchDropdown(false)
+      setSelectedCamp("")
+
+      const newPatients = patients.filter(p => p.id !== selectedId)
+      setPatients(newPatients)
+      
+      if (newPatients.length > 0) {
+        setSelectedId(newPatients[0].id)
+      } else {
+        setSelectedId(null)
+      }
+    } catch (err) {
+      console.error(err);
+      addToast('Failed to approve ticket.', 'error')
     }
   }
 
-  const handleApproveReport = () => {
+  const handleApproveReport = async () => {
     const reportPrescriptions = prescriptions[selectedReportId] || []
     if (reportPrescriptions.length === 0) {
       addToast('Cannot approve without prescribing medicines.', 'error')
       return
     }
 
-    // Approve logic
-    addToast(`${report.name}'s report approved and dispatched.`, 'success')
-    
-    // Clean prescription data so it doesn't persist
-    setPrescriptions(prev => {
-      const copy = { ...prev }
-      delete copy[selectedReportId]
-      return copy
-    })
-    setSearchMed('')
-    setShowSearchDropdown(false)
-    setSelectedReportCamp("") // Clear camp selection
+    try {
+      const { error } = await supabase
+        .from('tickets')
+        .update({ ticketStatus: 'approved' })
+        .eq('ticketId', selectedReportId);
+        
+      if (error) throw error;
 
-    // Remove patient from list
-    const newReports = traineeReports.filter(p => p.id !== selectedReportId)
-    setTraineeReports(newReports)
-    
-    // Select next patient if available
-    if (newReports.length > 0) {
-      setSelectedReportId(newReports[0].id)
-    } else {
-      setSelectedReportId(null)
+      // Create an order record
+      const { error: orderError } = await supabase
+        .from('orders')
+        .insert({
+          orderId: crypto.randomUUID(),
+          ticketId: selectedReportId,
+          paymentMethod: 'Cash',
+          totalBill: Math.floor(Math.random() * 500) + 50
+        });
+        
+      if (orderError) console.error("Failed to create order record:", orderError);
+
+      addToast(`${report.name}'s report approved and dispatched.`, 'success')
+      
+      setPrescriptions(prev => {
+        const copy = { ...prev }
+        delete copy[selectedReportId]
+        return copy
+      })
+      setSearchMed('')
+      setShowSearchDropdown(false)
+      setSelectedReportCamp("")
+
+      const newReports = traineeReports.filter(p => p.id !== selectedReportId)
+      setTraineeReports(newReports)
+      
+      if (newReports.length > 0) {
+        setSelectedReportId(newReports[0].id)
+      } else {
+        setSelectedReportId(null)
+      }
+    } catch (err) {
+      console.error(err);
+      addToast('Failed to approve report.', 'error')
     }
   }
 
@@ -527,7 +551,7 @@ export default function DoctorDashboard() {
                       </div>
                     ) : (
                       filteredMedicines.map(med => (
-                        <div key={'search-' + med.id} className="search-item" onClick={() => handleSelectMedicineInfo(med)}>
+                        <div key={'search-' + med.id} className="search-item" onMouseDown={(e) => { e.preventDefault(); handleSelectMedicineInfo(med); }}>
                           <span className="si-name">{med.name}</span>
                           <div className="si-meta">
                             <span>{med.desc}</span>
@@ -653,9 +677,15 @@ export default function DoctorDashboard() {
                   <div style={{ fontSize: '13px', color: 'var(--text)', marginBottom: '4px' }}>
                     Trainee: {r.trainee}
                   </div>
-                  <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
-                    BP: {r.vitals.bp} | SpO2: {r.vitals.spo2}
-                  </div>
+                  {r.vitals && (r.vitals.sys || r.vitals.hr || r.vitals.spo2 || r.vitals.temp) ? (
+                    <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
+                      BP: {r.vitals.sys || '-'}/{r.vitals.dia || '-'} | SpO2: {r.vitals.spo2 || '-'}%
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: '12px', color: 'var(--amber)' }}>
+                      Vitals Pending
+                    </div>
+                  )}
                 </div>
               ))
             )}
@@ -699,36 +729,42 @@ export default function DoctorDashboard() {
                   Submitted by {report.trainee}
                 </div>
                 
-                <div className="data-grid" style={{ marginBottom: '24px' }}>
-                   <div className="data-item">
-                     <span className="data-label" style={{ color: 'var(--text)', textTransform: 'none' }}>~ Blood Pressure</span>
-                     <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                       <span style={{ fontSize: '24px', fontWeight: 800 }}>{report.vitals.bp}</span>
-                       <span style={{ fontSize: '12px', color: 'var(--muted)' }}>mmHg</span>
+                 {report.vitals && (report.vitals.sys || report.vitals.hr || report.vitals.spo2 || report.vitals.temp) ? (
+                  <div className="data-grid" style={{ marginBottom: '24px' }}>
+                     <div className="data-item">
+                       <span className="data-label" style={{ color: 'var(--text)', textTransform: 'none' }}>~ Blood Pressure</span>
+                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
+                         <span style={{ fontSize: '24px', fontWeight: 800 }}>{report.vitals.sys || '-'}/{report.vitals.dia || '-'}</span>
+                         <span style={{ fontSize: '12px', color: 'var(--muted)' }}>mmHg</span>
+                       </div>
                      </div>
-                   </div>
-                   <div className="data-item">
-                     <span className="data-label" style={{ color: 'var(--red)', textTransform: 'none' }}>♡ Heart Rate</span>
-                     <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                       <span style={{ fontSize: '24px', fontWeight: 800 }}>{report.vitals.hr}</span>
-                       <span style={{ fontSize: '12px', color: 'var(--muted)' }}>bpm</span>
+                     <div className="data-item">
+                       <span className="data-label" style={{ color: 'var(--red)', textTransform: 'none' }}>♡ Heart Rate</span>
+                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
+                         <span style={{ fontSize: '24px', fontWeight: 800 }}>{report.vitals.hr || '-'}</span>
+                         <span style={{ fontSize: '12px', color: 'var(--muted)' }}>bpm</span>
+                       </div>
                      </div>
-                   </div>
-                   <div className="data-item">
-                     <span className="data-label" style={{ color: 'var(--blue)', textTransform: 'none' }}>○ Oxygen Saturation</span>
-                     <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                       <span style={{ fontSize: '24px', fontWeight: 800 }}>{report.vitals.spo2}</span>
-                       <span style={{ fontSize: '12px', color: 'var(--muted)' }}>SpO2</span>
+                     <div className="data-item">
+                       <span className="data-label" style={{ color: 'var(--blue)', textTransform: 'none' }}>○ Oxygen Saturation</span>
+                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
+                         <span style={{ fontSize: '24px', fontWeight: 800 }}>{report.vitals.spo2 || '-'}</span>
+                         <span style={{ fontSize: '12px', color: 'var(--muted)' }}>%</span>
+                       </div>
                      </div>
-                   </div>
-                   <div className="data-item">
-                     <span className="data-label" style={{ color: 'var(--amber)', textTransform: 'none' }}>🌡 Temperature</span>
-                     <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                       <span style={{ fontSize: '24px', fontWeight: 800 }}>{report.vitals.temp}</span>
-                       <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Fahrenheit</span>
+                     <div className="data-item">
+                       <span className="data-label" style={{ color: 'var(--amber)', textTransform: 'none' }}>🌡 Temperature</span>
+                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
+                         <span style={{ fontSize: '24px', fontWeight: 800 }}>{report.vitals.temp || '-'}</span>
+                         <span style={{ fontSize: '12px', color: 'var(--muted)' }}>°F</span>
+                       </div>
                      </div>
+                  </div>
+                 ) : (
+                   <div style={{ padding: '20px', background: '#fef3c7', color: '#92400e', borderRadius: '8px', marginBottom: '24px' }}>
+                     Patient vitals not yet recorded by trainee.
                    </div>
-                </div>
+                 )}
 
                 <div className="section-subtitle">Physical Notes:</div>
                 <div className="detail-text">{report.physicalNotes}</div>
@@ -767,7 +803,7 @@ export default function DoctorDashboard() {
                         </div>
                       ) : (
                         filteredMedicines.map(med => (
-                          <div key={'search-' + med.id} className="search-item" onClick={() => handleSelectMedicineInfo(med, true)}>
+                          <div key={'search-' + med.id} className="search-item" onMouseDown={(e) => { e.preventDefault(); handleSelectMedicineInfo(med, true); }}>
                             <span className="si-name">{med.name}</span>
                             <div className="si-meta">
                               <span>{med.desc}</span>
